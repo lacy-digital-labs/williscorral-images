@@ -216,7 +216,7 @@ jq -n --arg name "$IMAGE_NAME" --arg version "$IMAGE_VERSION" --arg commit "$com
 	  debian_sources: ($debsrc | if . == "" then null else {archive: ., contents: "sources.tsv lists each source package and version; source-files.tsv lists each file with its sha256. Unpack one with: dpkg-source -x NAME_VERSION.dsc"} end),
 	  packages: "packages.tsv",
 	  pen_hand: {path: "/sbin/pen-hand", sha256: $hand,
-	             built_from: ("lacy-digital-labs/williscorral, crates/pen-hand at commit " + $handcommit),
+	             built_from: ("Lacy Digital Labs pen-hand source at commit " + $handcommit),
 	             license: "Proprietary (Lacy Digital Labs); a separate program, not part of the GPL source offer"}}' \
 	>"$stage/manifest.json"
 

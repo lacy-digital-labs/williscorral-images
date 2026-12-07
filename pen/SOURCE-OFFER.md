@@ -1,8 +1,7 @@
 # Source code for ldl-pen-base
 
-> **Draft for review.** Have this text reviewed together with WillisCorral's
-> EULA (section 9, CORRAL-39) and delete this box before the first image is
-> published. Until then it is a draft and not an offer.
+> **Draft.** This text is not final and is not yet an offer. It becomes one
+> when this box is removed, before the first image is published.
 
 ldl-pen-base `VERSION` is a Linux system image published by Lacy Digital Labs
 for WillisCorral's agent pens. It is built from Debian GNU/Linux 13 ("trixie")

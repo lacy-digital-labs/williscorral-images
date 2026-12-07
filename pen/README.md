@@ -78,27 +78,20 @@ config check, boot-test). `NODE_MAJOR` is the Node.js LTS line (pin.sh refuses
 a line that isn't LTS and warns when a newer LTS line exists). Bump
 `IMAGE_VERSION` for every image you publish.
 
-`WILLISCORRAL_REF` is the commit of the private williscorral repository whose
-`crates/pen-hand` goes into the image as `/sbin/pen-hand`. pin.sh doesn't
-change it: set it by hand to a full commit hash (for example williscorral's
-newest main, `git -C williscorral rev-parse origin/main`) when the image
-should carry a newer pen-hand.
+`WILLISCORRAL_REF` is the source commit of the pen-hand that goes into the
+image as `/sbin/pen-hand`. pin.sh doesn't change it: set it by hand to a full
+commit hash when the image should carry a newer pen-hand.
 
 ## Building locally
 
 On an **arm64 Linux** machine (an arm64 cloud VM, a Raspberry Pi 5, or a Linux
 VM on the Mac in WillisCorral itself), Ubuntu 24.04 or similar, from the top
-of this repository, with a checkout of williscorral (at `WILLISCORRAL_REF`)
-beside it for pen-hand:
+of this repository, with a static aarch64 musl build of pen-hand at hand:
 
 ```sh
 sudo apt-get install build-essential flex bison bc libssl-dev libelf-dev \
     e2fsprogs jq file xz-utils curl debootstrap debian-archive-keyring
-rustup target add aarch64-unknown-linux-musl
-(cd ../williscorral/crates/pen-hand &&
-    cargo build --release --target aarch64-unknown-linux-musl)
-sudo -E pen/scripts/build.sh \
-    --pen-hand ../williscorral/crates/pen-hand/target/aarch64-unknown-linux-musl/release/pen-hand
+sudo -E pen/scripts/build.sh --pen-hand /path/to/pen-hand
 ls pen/out          # kernel  root.img  image.json  SHA256SUMS  sources/
 ```
 
@@ -220,12 +213,10 @@ but Lacy Digital Labs distributes it, so with every published image LDL must:
      scripts, the licence texts and a `manifest.json` tying them together.
    Publish all of them with every image (`SOURCE-OFFER.md`).
 3. **Say so in the EULA.** WillisCorral's EULA, section 9, says what the pen
-   image includes and that its sources are published next to it (CORRAL-39).
-   That text is a draft for review and must be final before images ship.
+   image includes and that its sources are published next to it.
 
 `/sbin/pen-hand` is LDL's own proprietary program; it runs in the image as a
-separate program and is not part of the source offer. Its source stays in the
-private williscorral repository; the workflow builds it from the commit in
-`WILLISCORRAL_REF`. No GPL code is copied into the WillisCorral repository or
+separate program and is not part of the source offer. The workflow builds it
+from the commit in `WILLISCORRAL_REF`. No GPL code is copied into the WillisCorral repository or
 this one: these scripts download and build the GPL components for the
 separately published image.

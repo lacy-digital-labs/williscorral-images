@@ -256,7 +256,7 @@ else
 		ok "the sources bundle's manifest.json names Node and the Debian sources"
 	else bad "manifest.json: $(tar -xzOf "$bundle" --wildcards '*/manifest.json')"; fi
 	if tar -xzOf "$bundle" --wildcards '*/manifest.json' |
-		jq -e '.pen_hand.built_from | endswith("crates/pen-hand at commit 0123456789abcdef0123456789abcdef01234567")' >/dev/null; then
+		jq -e '.pen_hand.built_from | endswith("pen-hand source at commit 0123456789abcdef0123456789abcdef01234567")' >/dev/null; then
 		ok "manifest.json names the williscorral commit pen-hand was built from"
 	else bad "manifest.json: pen_hand.built_from is missing or wrong"; fi
 	rm "$tmp/b1/manifest/source-files.tsv"
