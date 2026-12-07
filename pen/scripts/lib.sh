@@ -4,9 +4,10 @@
 # The image's folder (pen/ in the williscorral-images repository), wherever the scripts are called from.
 PEN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PEN_DIR
-# Where intermediate build output goes (kernel tree, root tree, manifest).
-PEN_BUILD_DIR="${PEN_BUILD_DIR:-$PEN_DIR/build}"
-# Where downloads are kept between builds (all checked against versions.env).
+# Intermediate build output (kernel tree, root tree, manifest) goes to
+# PEN_BUILD_DIR, by default build/<arch>; arch_setup sets it.
+# Downloads are kept between builds in PEN_DOWNLOADS (all checked against
+# versions.env, and shared by both architectures).
 PEN_DOWNLOADS="${PEN_DOWNLOADS:-$PEN_DIR/downloads}"
 
 log() { printf '==> %s\n' "$*" >&2; }
@@ -104,25 +105,92 @@ uuid_from() {
 		$(((0x${h:16:1} & 0x3) | 0x8)) "${h:17:3}" "${h:20:12}"
 }
 
-host_is_arm64() {
-	case "$(uname -m)" in
-	aarch64 | arm64) return 0 ;;
-	*) return 1 ;;
+# The architectures an image is built for, in Debian's names.
+# shellcheck disable=SC2034 # used by the scripts that source this file
+PEN_ARCHES=(arm64 amd64)
+
+# This machine's architecture in Debian's names (arm64, amd64), or what
+# uname -m says when it is neither.
+host_arch() {
+	local m
+	m="$(uname -m)"
+	case "$m" in
+	aarch64 | arm64) printf 'arm64\n' ;;
+	x86_64 | amd64) printf 'amd64\n' ;;
+	*) printf '%s\n' "$m" ;;
 	esac
 }
 
-# Running commands inside the root file system being built. On an arm64 host
-# this is a plain chroot. On another host it needs the kernel's binfmt_misc
-# handler for aarch64 (Ubuntu: apt install qemu-user-static), which then runs
-# the package scripts under emulation, slowly but faithfully.
+# arch_setup ARCH: checks ARCH (arm64 or amd64; empty means this machine's)
+# and sets what differs between the two:
+#
+#   PEN_ARCH              arm64 or amd64 (exported, for the scripts it starts)
+#   KERNEL_ARCH           the kernel's ARCH= (arm64, x86_64)
+#   KERNEL_TARGET         the make target of the boot file (Image, bzImage)
+#   KERNEL_BOOT_FILE      where the build leaves it, under the kernel tree
+#   KERNEL_CROSS_DEFAULT  CROSS_COMPILE prefix when the host is the other arch
+#   NODE_PLATFORM         nodejs.org's name for the tarball (linux-arm64, linux-x64)
+#   NODE_SHA256_VAR       the versions.env pin of that tarball
+#   RUST_TARGET           pen-hand's Rust target (static, musl)
+#   ELF_MACHINE           what file(1) calls the machine of its executables
+#   PEN_BUILD_DIR         build/<arch> unless set in the environment
+#
+# arm64 boots on Apple's Virtualization framework (VZLinuxBootLoader, which
+# needs the uncompressed Image) and QEMU's virt machine; amd64 boots on QEMU's
+# q35 machine with KVM, whose -kernel takes a bzImage.
+# shellcheck disable=SC2034 # the names are used by the scripts that source this file
+arch_setup() {
+	PEN_ARCH="${1:-$(host_arch)}"
+	case "$PEN_ARCH" in
+	arm64)
+		KERNEL_ARCH=arm64
+		KERNEL_TARGET=Image
+		KERNEL_BOOT_FILE=arch/arm64/boot/Image
+		KERNEL_CROSS_DEFAULT=aarch64-linux-gnu-
+		NODE_PLATFORM=linux-arm64
+		NODE_SHA256_VAR=NODE_SHA256_ARM64
+		RUST_TARGET=aarch64-unknown-linux-musl
+		ELF_MACHINE='ARM aarch64'
+		;;
+	amd64)
+		KERNEL_ARCH=x86_64
+		KERNEL_TARGET=bzImage
+		KERNEL_BOOT_FILE=arch/x86/boot/bzImage
+		KERNEL_CROSS_DEFAULT=x86_64-linux-gnu-
+		NODE_PLATFORM=linux-x64
+		NODE_SHA256_VAR=NODE_SHA256_AMD64
+		RUST_TARGET=x86_64-unknown-linux-musl
+		ELF_MACHINE='x86-64'
+		;;
+	*) die "unknown architecture '$PEN_ARCH': use arm64 or amd64 (Debian's names)" ;;
+	esac
+	PEN_BUILD_DIR="${PEN_BUILD_DIR:-$PEN_DIR/build/$PEN_ARCH}"
+	export PEN_ARCH
+}
+
+# Fails unless this machine is PEN_ARCH. The root file system and pen-hand are
+# built natively only: each architecture on its own machine.
+need_native_arch() {
+	local host
+	host="$(host_arch)"
+	[ "$host" = "$PEN_ARCH" ] ||
+		die "the $PEN_ARCH image must be built on an $PEN_ARCH machine, and this one is $(uname -m) ($host); build each architecture natively (the workflow uses ubuntu-24.04-arm for arm64 and ubuntu-24.04 for amd64)"
+}
+
+# The kernel fragments for PEN_ARCH, in the order they are applied: the
+# common options, then the architecture's own.
+kernel_fragments() {
+	printf '%s\n' "$PEN_DIR/kernel/common.config" "$PEN_DIR/kernel/$PEN_ARCH.config"
+}
+
+# Running commands inside the root file system being built: a plain chroot,
+# so the build machine must be the image's architecture.
 CHROOT_MOUNTS=()
 
 chroot_check() {
 	local root="$1"
 	[ "$(id -u)" -eq 0 ] || die "building the root file system needs root (file owners must be root in the image); run with sudo"
-	if ! host_is_arm64 && ! [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
-		die "this host is $(uname -m) and has no aarch64 binfmt handler; install qemu-user-static or build on arm64 Linux"
-	fi
+	need_native_arch
 	[ -d "$root" ] || die "no root at $root"
 }
 

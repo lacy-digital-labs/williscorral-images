@@ -1,23 +1,30 @@
 #!/usr/bin/env bash
-# pack.sh [--out DIR]
+# pack.sh [--arch ARCH] [--out DIR]
 #
-# Packs a built kernel and root tree into a pen image folder that
-# `williscorral pen image add DIR` takes, plus the sources bundle:
+# Packs a built kernel and root tree of ARCH (arm64 or amd64; default: this
+# machine's) into a pen image folder that `williscorral pen image add DIR`
+# takes, plus the sources bundle. DIR defaults to out/ARCH:
 #
-#   out/kernel        uncompressed arm64 Image
-#   out/root.img      raw ext4, made with `mkfs.ext4 -d` (no root or loop
-#                     device needed for this step; reading the tree needs root
-#                     because some files in it are root-only)
-#   out/image.json    corral_pen::store::ImageInfo
-#   out/SHA256SUMS
-#   out/sources/      $IMAGE_NAME-$IMAGE_VERSION-sources.tar.gz (manifest, kernel
-#                     config, package list, build scripts, licences and
-#                     copyright files), $IMAGE_NAME-$IMAGE_VERSION-debian-sources.tar
-#                     (every Debian source package the userland was built
-#                     from), the Node.js source tarball and the kernel tarball
+#   kernel        arm64: the uncompressed Image; amd64: the bzImage
+#   root.img      raw ext4, made with `mkfs.ext4 -d` (no root or loop device
+#                 needed for this step; reading the tree needs root because
+#                 some files in it are root-only)
+#   image.json    corral_pen::store::ImageInfo, with arch ARCH
+#   SHA256SUMS    every file here, sources/ included
+#   sources/      $IMAGE_NAME-$IMAGE_VERSION-ARCH-sources.tar.gz (manifest,
+#                 kernel config, package list, build scripts, licences and
+#                 copyright files), $IMAGE_NAME-$IMAGE_VERSION-ARCH-debian-sources.tar
+#                 (every Debian source package the userland was built from),
+#                 the Node.js source tarball and the kernel tarball (these two
+#                 are the same for both architectures)
 #
-# Reads build/kernel-out, build/rootfs and build/manifest (and the files
-# build/manifest/source-files.tsv lists, from downloads/).
+# A release carries both architectures under other names (kernel.ARCH,
+# root.ARCH.img, ...); scripts/release-files.sh makes them from this folder.
+#
+# Reads build/ARCH/kernel-out, build/ARCH/rootfs and build/ARCH/manifest (and
+# the files build/ARCH/manifest/source-files.tsv lists, from downloads/).
+# Packing needs no particular machine: an amd64 machine can pack an arm64
+# tree.
 #
 # Environment:
 #   SOURCES_URL        where the sources are published (the image's release
@@ -33,9 +40,14 @@ set -euo pipefail
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-out="$PEN_DIR/out"
+arch="${PEN_ARCH:-}"
+out=""
 while [ $# -gt 0 ]; do
 	case "$1" in
+	--arch)
+		arch="$2"
+		shift
+		;;
 	--out)
 		out="$2"
 		shift
@@ -45,12 +57,14 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
+arch_setup "$arch"
+out="${out:-$PEN_DIR/out/$PEN_ARCH}"
 load_versions
 build="$PEN_BUILD_DIR"
 kout="$build/kernel-out"
 root="$build/rootfs"
 manifest="$build/manifest"
-for f in "$kout/Image" "$kout/config" "$kout/version" "$manifest/packages.tsv" "$manifest/userland.json"; do
+for f in "$kout/kernel" "$kout/config" "$kout/fragment.config" "$kout/version" "$manifest/packages.tsv" "$manifest/userland.json"; do
 	[ -f "$f" ] || die "missing $f (run build-kernel.sh and build-rootfs.sh first)"
 done
 [ -x "$root/sbin/pen-hand" ] || die "missing $root/sbin/pen-hand (run build-rootfs.sh first)"
@@ -100,21 +114,21 @@ normalize_inode_times() {
 }
 
 # --- kernel -------------------------------------------------------------------
-cp "$kout/Image" "$out/kernel"
+cp "$kout/kernel" "$out/kernel"
 
 # --- root.img -----------------------------------------------------------------
 # Size: what the tree uses, plus 30% and ROOT_ROOM_MB of room, rounded up to
 # 64 MB. The room has to hold one kit's agent: `npm install -g` of Claude Code
-# or Codex unpacks about 420 MB (their arm64 binaries), while npm's download
+# or Codex unpacks about 420 MB (their native binaries), while npm's download
 # cache goes to a tmpfs (/run, see rootfs/node.sh). A pen's spec asks for
 # root_gb; once the runner grows the clone to that, the room can go back to
 # 256 MB and the download gets smaller.
 used_mb="$(du -sxm "$root" | cut -f1)"
 [ "$used_mb" -le "$max_used" ] || die "root tree uses $used_mb MB, more than the $max_used MB budget"
 size_mb=$(((used_mb * 13 / 10 + room + 63) / 64 * 64))
-uuid="$(uuid_from "$IMAGE_NAME-$IMAGE_VERSION-root")"
-seed="$(uuid_from "$IMAGE_NAME-$IMAGE_VERSION-hash-seed")"
-log "root.img: $used_mb MB used, $size_mb MB file system, UUID $uuid"
+uuid="$(uuid_from "$IMAGE_NAME-$IMAGE_VERSION-$PEN_ARCH-root")"
+seed="$(uuid_from "$IMAGE_NAME-$IMAGE_VERSION-$PEN_ARCH-hash-seed")"
+log "root.img ($PEN_ARCH): $used_mb MB used, $size_mb MB file system, UUID $uuid"
 # Deterministic: fixed UUID and directory hash seed, fixed time stamps
 # (E2FSPROGS_FAKE_TIME for older e2fsprogs, SOURCE_DATE_EPOCH for newer), and
 # every inode table and the journal written out now rather than lazily by the
@@ -131,22 +145,33 @@ e2fsck -fn "$out/root.img" >/dev/null || die "e2fsck found problems in root.img"
 # The runner's own command line is
 #   console=hvc0 root=/dev/vda rw init=/sbin/pen-hand quiet pen.config=pen-config
 # and this cmdline is appended to it.
-jq -n --arg name "$IMAGE_NAME" --arg version "$IMAGE_VERSION" \
+# The sha256 keys stay "kernel" and "root.img" for both architectures: the
+# app stores the files under those names, whatever the release calls them.
+jq -n --arg name "$IMAGE_NAME" --arg version "$IMAGE_VERSION" --arg arch "$PEN_ARCH" \
 	--arg kernel "$(sha256_of "$out/kernel")" --arg root "$(sha256_of "$out/root.img")" \
 	--arg sources "$sources_url" \
-	'{name: $name, version: $version, arch: "arm64", cmdline: "rootfstype=ext4",
+	'{name: $name, version: $version, arch: $arch, cmdline: "rootfstype=ext4",
 	  sha256: {kernel: $kernel, "root.img": $root}, sources: $sources}' >"$out/image.json"
 
 # --- sources bundle ---------------------------------------------------------------
-stage="$build/sources-stage/$IMAGE_NAME-$IMAGE_VERSION-sources"
+stage="$build/sources-stage/$IMAGE_NAME-$IMAGE_VERSION-$PEN_ARCH-sources"
 rm -rf "$build/sources-stage"
 mkdir -p "$stage"
 major="${kernel_version%%.*}"
 kernel_url="https://cdn.kernel.org/pub/linux/kernel/v${major}.x/linux-${kernel_version}.tar.xz"
 kernel_tar="$PEN_DOWNLOADS/linux-$kernel_version.tar.xz"
+# The tarball's sha256 as it is published next to the image: the pinned one,
+# which build-kernel.sh checked the download against.
+ksha="$KERNEL_SHA256"
+if [ -f "$kernel_tar" ]; then
+	got="$(sha256_of "$kernel_tar")"
+	[ -z "$ksha" ] || [ "$got" = "$ksha" ] || die "$kernel_tar does not match KERNEL_SHA256"
+	ksha="$got"
+fi
 
 cp "$kout/config" "$stage/kernel.config"
-cp "$PEN_DIR/kernel/pen.config" "$stage/kernel-fragment.config"
+# The fragments as applied: kernel/common.config, then kernel/ARCH.config.
+cp "$kout/fragment.config" "$stage/kernel-fragment.config"
 cp "$manifest/packages.tsv" "$manifest/userland.json" "$stage/"
 for f in installed.txt sources.tsv source-files.tsv node.json; do
 	if [ -f "$manifest/$f" ]; then cp "$manifest/$f" "$stage/"; fi
@@ -174,7 +199,7 @@ debian_tar_name=""
 node_json="$manifest/node.json"
 [ -f "$node_json" ] || node_json=/dev/null
 if [ -f "$manifest/source-files.tsv" ]; then
-	debian_tar_name="$IMAGE_NAME-$IMAGE_VERSION-debian-sources.tar"
+	debian_tar_name="$IMAGE_NAME-$IMAGE_VERSION-$PEN_ARCH-debian-sources.tar"
 	dsrc="$build/sources-stage/debian-sources"
 	mkdir -p "$dsrc"
 	while IFS=$'\t' read -r path sha what; do
@@ -191,25 +216,27 @@ if [ -f "$manifest/source-files.tsv" ]; then
 		--mode=u=rwX,go=rX -cf "$out/sources/$debian_tar_name" debian-sources
 	rm -rf "$dsrc"
 elif [ -f "$manifest/sources.tsv" ]; then
-	die "build/manifest/source-files.tsv is missing: run fetch-sources.sh (the sources must ship with the image)"
+	die "$manifest/source-files.tsv is missing: run fetch-sources.sh (the sources must ship with the image)"
 else
-	warn "no userland sources listed (build/manifest/source-files.tsv); the sources folder is incomplete"
+	warn "no userland sources listed ($manifest/source-files.tsv); the sources folder is incomplete"
 fi
 
-jq -n --arg name "$IMAGE_NAME" --arg version "$IMAGE_VERSION" --arg commit "$commit" \
+jq -n --arg name "$IMAGE_NAME" --arg version "$IMAGE_VERSION" --arg arch "$PEN_ARCH" --arg commit "$commit" \
+	--arg karch "$KERNEL_ARCH" --arg kboot "$KERNEL_TARGET" \
 	--arg sde "$sde" --arg kv "$kernel_version" --arg kurl "$kernel_url" \
-	--arg ksha "$KERNEL_SHA256" --arg kimg "$(sha256_of "$out/kernel")" \
+	--arg ksha "$ksha" --arg kimg "$(sha256_of "$out/kernel")" \
 	--arg rimg "$(sha256_of "$out/root.img")" --arg hand "$(sha256_of "$root/sbin/pen-hand")" \
 	--arg handcommit "${PEN_HAND_COMMIT:-unknown}" \
 	--slurpfile userland "$manifest/userland.json" --slurpfile node "$node_json" \
 	--arg debsrc "$debian_tar_name" \
-	'{image: {name: $name, version: $version, arch: "arm64",
+	'{image: {name: $name, version: $version, arch: $arch,
 	          built_from: ("lacy-digital-labs/williscorral-images, pen/ at commit " + $commit),
 	          source_date_epoch: ($sde | tonumber),
 	          sha256: {kernel: $kimg, "root.img": $rimg}},
 	  kernel: {version: $kv, tarball: $kurl, tarball_sha256: $ksha,
 	           tarball_file: ("linux-" + $kv + ".tar.xz"),
-	           config: "kernel.config", built_from: "make ARCH=arm64 allnoconfig with kernel-fragment.config, then olddefconfig",
+	           config: "kernel.config", boot_file: $kboot,
+	           built_from: ("make ARCH=" + $karch + " allnoconfig with kernel-fragment.config, then olddefconfig, then make " + $kboot),
 	           license: "GPL-2.0-only WITH Linux-syscall-note"},
 	  userland: $userland[0],
 	  node: ($node[0] // null),
@@ -229,7 +256,7 @@ if [ -d "$ksrc/LICENSES" ]; then
 fi
 
 find "$stage" -exec touch -h -d "@$sde" {} +
-bundle="$out/sources/$IMAGE_NAME-$IMAGE_VERSION-sources.tar.gz"
+bundle="$out/sources/$IMAGE_NAME-$IMAGE_VERSION-$PEN_ARCH-sources.tar.gz"
 tar -C "$build/sources-stage" --sort=name --mtime="@$sde" --owner=0 --group=0 --numeric-owner \
 	-cf - "$(basename "$stage")" | gzip -n -9 >"$bundle"
 if [ -f "$kernel_tar" ]; then
@@ -240,5 +267,5 @@ fi
 
 sums="$(cd "$out" && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs sha256sum)"
 printf '%s\n' "$sums" >"$out/SHA256SUMS"
-log "image in $out:"
+log "$PEN_ARCH image in $out:"
 (cd "$out" && ls -l kernel root.img image.json sources) >&2

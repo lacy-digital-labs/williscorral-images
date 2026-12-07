@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # rootfs/debian.sh ROOT MANIFEST_DIR
 #
-# The Debian userland of ldl-pen-base: Debian $DEBIAN_SUITE for arm64 from
-# `debootstrap --variant=minbase`, read from snapshot.debian.org at the pinned
+# The Debian userland of ldl-pen-base: Debian $DEBIAN_SUITE for $PEN_ARCH
+# (arm64 or amd64; this machine's) from `debootstrap --variant=minbase`, read from snapshot.debian.org at the pinned
 # DEBIAN_SNAPSHOT (main, -updates and -security), the packages in
 # rootfs/packages.txt without their Recommends, and the `pen` user. Node.js is
 # added afterwards by rootfs/node.sh. Called by scripts/build-rootfs.sh as
@@ -27,6 +27,7 @@ set -euo pipefail
 [ $# -eq 2 ] || die "usage: $0 ROOT MANIFEST_DIR"
 root="$1"
 manifest="$2"
+arch_setup "${PEN_ARCH:-}"
 load_versions
 need_pin DEBIAN_SUITE DEBIAN_SNAPSHOT
 [[ "$DEBIAN_SNAPSHOT" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "DEBIAN_SNAPSHOT must look like 20261201T000000Z, not '$DEBIAN_SNAPSHOT'"
@@ -45,8 +46,8 @@ mapfile -t packages < <(read_packages)
 
 # --- 1. The base system -------------------------------------------------------
 # ca-certificates comes in this early so apt in the chroot can use https.
-log "debootstrap $DEBIAN_SUITE arm64 minbase from snapshot $DEBIAN_SNAPSHOT"
-debootstrap --arch=arm64 --variant=minbase --keyring="$keyring" \
+log "debootstrap $DEBIAN_SUITE $PEN_ARCH minbase from snapshot $DEBIAN_SNAPSHOT"
+debootstrap --arch="$PEN_ARCH" --variant=minbase --keyring="$keyring" \
 	--include=ca-certificates "$DEBIAN_SUITE" "$root" "$main_url"
 
 # --- 2. Keep it small from here on ----------------------------------------------
@@ -152,9 +153,9 @@ mkdir -p "$root/var/lib/apt/lists/partial" "$root/var/cache/apt/archives/partial
 # No machine identity in a shared image (nothing in a pen reads one).
 if [ -f "$root/etc/machine-id" ]; then : >"$root/etc/machine-id"; fi
 
-jq -n --arg suite "$DEBIAN_SUITE" --arg snap "$DEBIAN_SNAPSHOT" \
+jq -n --arg suite "$DEBIAN_SUITE" --arg snap "$DEBIAN_SNAPSHOT" --arg arch "$PEN_ARCH" \
 	--arg main "$main_url" --arg security "$security_url" \
-	'{distro: "debian", suite: $suite, arch: "arm64", variant: "minbase", snapshot: $snap,
+	'{distro: "debian", suite: $suite, arch: $arch, variant: "minbase", snapshot: $snap,
 	  archives: [$main, $security],
 	  package_sources: "Every source package in sources.tsv, at the version given there, is in the Debian sources archive published next to this bundle (fetched from snapshot.debian.org)"}' \
 	>"$manifest/userland.json"

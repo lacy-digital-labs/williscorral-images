@@ -1,25 +1,43 @@
 # pen-image: builds ldl-pen-base, the Linux image that WillisCorral's agent
-# pens boot (pen/README.md), and publishes it for pen-image-v* tags.
+# pens boot (pen/README.md), for arm64 and amd64, and publishes both for
+# pen-image-v* tags.
 #
 # Runs only when asked (Actions > pen-image > Run workflow) or for a tag
 # pen-image-vX.Y.Z, never on ordinary pushes or pull requests (pr-checks.yml
 # runs the script checks for those).
 #
-# Run by hand, the result is a workflow artifact and NOTHING IS PUBLISHED.
+# Run by hand, the result is workflow artifacts and NOTHING IS PUBLISHED.
 # Only pushing a tag pen-image-v<IMAGE_VERSION> publishes: the publish job then
-# creates a GitHub Release of this repository with the image files and all
-# their sources (the GPL source offer, pen/SOURCE-OFFER.md) in the same
-# release. While this repository is private, only its members can download
-# from that release; it must be public before the app can fetch the image.
+# creates one GitHub Release of this repository with the image files of both
+# architectures and all their sources (the GPL source offer,
+# pen/SOURCE-OFFER.md) in the same release. While this repository is private,
+# only its members can download from that release; it must be public before
+# the app can fetch the image.
 #
 # pen-hand (the image's /sbin/pen-hand) is built from the private
 # lacy-digital-labs/williscorral repository at the commit pinned in
 # pen/versions.env (WILLISCORRAL_REF), read with a read-only deploy key kept in
 # the repository secret WILLISCORRAL_DEPLOY_KEY (README.md, "Deploy key").
 #
-# Runner: GitHub's hosted arm64 Linux machine (ubuntu-24.04-arm), so the
-# kernel compiles natively and debootstrap and the Debian package scripts run
-# in a plain chroot.
+# Jobs:
+#   pin      only for a hand-started run with "pin latest" ticked: pins the
+#            newest kernel, Debian snapshot and Node.js release once
+#            (pin.sh --write) and uploads the one new versions.env for review;
+#            both build legs then build from that same file.
+#   build    one leg per architecture, each on a GitHub-hosted runner of that
+#            architecture, so the kernel compiles natively and debootstrap
+#            and the Debian package scripts run in a plain chroot:
+#              arm64  ubuntu-24.04-arm
+#              amd64  ubuntu-24.04
+#            Each leg uploads its image (ldl-pen-base-image-<arch>: kernel,
+#            root.img, image.json, SHA256SUMS, the names
+#            `williscorral pen image add` takes) and its sources
+#            (ldl-pen-base-sources-<arch>).
+#   publish  only for a pushed pen-image-v* tag, after both legs succeeded:
+#            gives the files their release names (pen/scripts/release-files.sh:
+#            kernel.<arch>, root.<arch>.img, image.<arch>.json,
+#            SHA256SUMS.<arch>), checks that both architectures' image files
+#            and sources are there, and creates the release.
 #
 # Actions used: actions/checkout, actions/upload-artifact and
 # actions/download-artifact (GitHub, MIT), and dtolnay/rust-toolchain pinned by
@@ -46,17 +64,78 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  pin:
+    name: pin the newest releases
+    if: github.event_name == 'workflow_dispatch' && inputs.pin_latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Pin the newest kernel, Debian snapshot and Node.js release
+        # Once for both architectures: the kernel tarball, the Debian snapshot
+        # and Node's source tarball are shared, and Node's two binary
+        # tarballs come from the same release's SHASUMS256.txt.
+        run: |
+          pen/scripts/pin.sh --write
+          git diff -- pen/versions.env
+
+      - name: Upload the pins for review
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: versions.env
+          path: pen/versions.env
+          if-no-files-found: error
+
   build:
-    name: ldl-pen-base (arm64)
-    runs-on: ubuntu-24.04-arm
+    name: ldl-pen-base (${{ matrix.arch }})
+    needs: pin
+    # The pin job is skipped unless "pin latest" was ticked; build either way,
+    # but not after a failed or cancelled pin.
+    if: ${{ !cancelled() && (needs.pin.result == 'success' || needs.pin.result == 'skipped') }}
+    strategy:
+      # Let the other architecture finish when one fails, so a hand-started
+      # run shows both; publishing needs both anyway.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     # snapshot.debian.org can be slow; the Debian sources alone are several
     # hundred MB.
     timeout-minutes: 180
     defaults:
       run:
         shell: bash
+    env:
+      PEN_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4.2.2
+
+      - name: Use the pins of this run's pin job
+        if: needs.pin.result == 'success'
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: versions.env
+          path: pen
+
+      - name: Architecture
+        # The runner must be the image's architecture (builds are native), and
+        # pen-hand's Rust target comes from pen/scripts/lib.sh.
+        run: |
+          . pen/scripts/lib.sh
+          arch_setup "$PEN_ARCH"
+          need_native_arch
+          echo "RUST_TARGET=$RUST_TARGET" >>"$GITHUB_ENV"
+          echo "building $PEN_ARCH on $(uname -m), pen-hand for $RUST_TARGET"
 
       - name: Deploy key and williscorral pin
         # Fails first, before anything slow, when the setup is missing.
@@ -102,20 +181,6 @@ jobs:
             e2fsprogs jq file xz-utils curl ca-certificates shellcheck \
             debootstrap debian-archive-keyring
 
-      - name: Pin the newest kernel, Debian snapshot and Node.js release
-        if: github.event_name == 'workflow_dispatch' && inputs.pin_latest
-        run: |
-          pen/scripts/pin.sh --write
-          git diff -- pen/versions.env
-
-      - name: Upload the pins for review
-        if: github.event_name == 'workflow_dispatch' && inputs.pin_latest
-        uses: actions/upload-artifact@v4.6.2
-        with:
-          name: versions.env
-          path: pen/versions.env
-          if-no-files-found: error
-
       - name: Check the build scripts
         run: |
           cd pen
@@ -127,9 +192,9 @@ jobs:
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: stable
-          targets: aarch64-unknown-linux-musl
+          targets: ${{ env.RUST_TARGET }}
 
-      - name: Build pen-hand (aarch64-unknown-linux-musl, static)
+      - name: Build pen-hand (static, musl)
         run: |
           if [ ! -f williscorral/crates/pen-hand/Cargo.toml ]; then
             echo "::error::crates/pen-hand is not in williscorral commit $WILLISCORRAL_REF; the image needs it as /sbin/pen-hand"
@@ -140,8 +205,8 @@ jobs:
           # From the crate's folder, so its .cargo/config.toml (rust-lld,
           # static) applies.
           (cd williscorral/crates/pen-hand && cargo build "${locked[@]}" --release \
-            --target aarch64-unknown-linux-musl --target-dir "$GITHUB_WORKSPACE/target-pen-hand")
-          echo "PEN_HAND=$PWD/target-pen-hand/aarch64-unknown-linux-musl/release/pen-hand" >>"$GITHUB_ENV"
+            --target "$RUST_TARGET" --target-dir "$GITHUB_WORKSPACE/target-pen-hand")
+          echo "PEN_HAND=$PWD/target-pen-hand/$RUST_TARGET/release/pen-hand" >>"$GITHUB_ENV"
 
       - name: Build the image
         env:
@@ -155,15 +220,17 @@ jobs:
           export PEN_HAND_COMMIT="$WILLISCORRAL_REF"
           if [ -z "$SOURCES_URL" ]; then unset SOURCES_URL; fi
           sudo --preserve-env=SOURCE_DATE_EPOCH,PEN_BUILD_COMMIT,PEN_HAND_COMMIT,SOURCES_URL \
-            pen/scripts/build.sh --pen-hand "$PEN_HAND" --out "$PWD/pen-image-out"
+            pen/scripts/build.sh --arch "$PEN_ARCH" --pen-hand "$PEN_HAND" --out "$PWD/pen-image-out"
           sudo chown -R "$(id -u):$(id -g)" pen-image-out
           cat pen-image-out/image.json
           cat pen-image-out/SHA256SUMS
 
       - name: Upload the image
+        # Plain names, as `williscorral pen image add` takes them; the publish
+        # job gives them their release names.
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: ldl-pen-base-image
+          name: ldl-pen-base-image-${{ matrix.arch }}
           path: |
             pen-image-out/kernel
             pen-image-out/root.img
@@ -173,30 +240,33 @@ jobs:
           retention-days: 30
 
       - name: Upload the sources
-        # The GPL source offer: the kernel tarball the Image was built from,
+        # The GPL source offer: the kernel tarball the kernel was built from,
         # every Debian source package the userland was built from (one tar),
         # the Node.js source tarball, and the bundle with the kernel config,
         # the package list with versions and licences, the build scripts and
         # licence texts. Published in the same release as the image, every time.
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: ldl-pen-base-sources
+          name: ldl-pen-base-sources-${{ matrix.arch }}
           path: pen-image-out/sources/
           if-no-files-found: error
           retention-days: 90
 
   # ---------------------------------------------------------------------------
   # PUBLISHING. Runs only for a pushed tag pen-image-v* (whose version the
-  # build job has already checked against pen/versions.env), never for a
-  # hand-started run: nothing is published unless someone pushes such a tag.
-  # It creates the GitHub Release <tag> in THIS repository with the image files
-  # and all the source files together, so the source offer always travels with
-  # the image. It is the only job that may write (contents: write, with the
-  # job's own github.token). The Debian sources tar is a few hundred MB, well
-  # under GitHub's 2 GB limit per release file.
+  # build legs have already checked against pen/versions.env), and only when
+  # both architectures built; never for a hand-started run: nothing is
+  # published unless someone pushes such a tag. It creates the GitHub Release
+  # <tag> in THIS repository with both architectures' image files and all the
+  # source files together, so the source offer always travels with the image.
+  # It is the only job that may write (contents: write, with the job's own
+  # github.token). Each Debian sources tar is a few hundred MB, well under
+  # GitHub's 2 GB limit per release file.
   publish:
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pen-image-v')
+    # !cancelled() and the explicit result check, because the build job's own
+    # condition (the skipped pin job) would otherwise skip this job too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pen-image-v') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -204,9 +274,29 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4.3.0
         with:
+          pattern: ldl-pen-base-*
           path: dist
+
+      - name: Release files for both architectures
+        # release-files.sh checks each image (arch, version, sha256 in
+        # image.json, the sources bundle's manifest) and renames it; --check
+        # refuses to go on unless both architectures' image files and sources
+        # are all there. Never publish an image without its sources.
+        run: |
+          version="${GITHUB_REF_NAME#pen-image-v}"
+          for arch in arm64 amd64; do
+            pen/scripts/release-files.sh --arch "$arch" --version "$version" \
+              --sources "dist/ldl-pen-base-sources-$arch" "dist/ldl-pen-base-image-$arch" release
+          done
+          pen/scripts/release-files.sh --check --version "$version" release
+          ls -l release
+          cat release/SHA256SUMS.*
 
       - name: Create the release with image and sources
         env:
@@ -214,15 +304,9 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#pen-image-v}"
           shopt -s nullglob
-          image=(dist/ldl-pen-base-image/*)
-          sources=(dist/ldl-pen-base-sources/*)
-          # Never publish an image without its sources.
-          if [ "${#image[@]}" -ne 4 ] || [ "${#sources[@]}" -eq 0 ]; then
-            echo "::error::expected the 4 image files and the source files; got ${#image[@]} and ${#sources[@]}"
-            exit 1
-          fi
+          files=(release/*)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "ldl-pen-base $version" \
-            --notes "Agent pen base image ldl-pen-base $version for WillisCorral: kernel, root.img, image.json and SHA256SUMS. The complete corresponding source of the free software in the image is attached to this same release (SOURCE-OFFER.md is in ldl-pen-base-$version-sources.tar.gz). SHA256SUMS lists the source files under sources/." \
-            "${image[@]}" "${sources[@]}"
+            --notes "Agent pen base image ldl-pen-base $version for WillisCorral, for arm64 (Apple silicon Macs, arm64 Linux) and amd64 (x86-64 Linux): kernel.<arch>, root.<arch>.img, image.<arch>.json and SHA256SUMS.<arch> (the sha256 of those three) for each. The complete corresponding source of the free software in the images is attached to this same release: linux-*.tar.xz (the kernel source of both), node-v*.tar.xz (Node.js source of both), and per architecture ldl-pen-base-$version-<arch>-debian-sources.tar (the Debian source packages) and ldl-pen-base-$version-<arch>-sources.tar.gz (kernel config, package lists, licences, build scripts, and SOURCE-OFFER.md; its manifest.json gives the sha256 of every source file)." \
+            "${files[@]}"

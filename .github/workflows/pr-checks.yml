@@ -1,8 +1,10 @@
 # pr-checks: checks the image build scripts on every pull request.
 #
-# shellcheck, then pen/scripts/test.sh as root (its pack test packs a dummy
-# root tree twice and compares the results). Neither needs the network or an
-# arm64 machine, and neither builds or publishes an image (pen-image.yml does).
+# shellcheck, then pen/scripts/test.sh as root (it checks the kernel config
+# fragments of both architectures, packs dummy arm64 and amd64 root trees,
+# packing the arm64 one twice to compare the results, and turns them into the
+# release's file names). Neither needs the network or a particular
+# architecture, and neither builds or publishes an image (pen-image.yml does).
 # No secrets are used, so this is safe for pull requests from forks once the
 # repository is public.
 #
