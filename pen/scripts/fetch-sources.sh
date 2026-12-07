@@ -1,26 +1,33 @@
 #!/usr/bin/env bash
-# fetch-sources.sh
+# fetch-sources.sh [--arch ARCH]
 #
 # Downloads the corresponding sources of the userland for the GPL source
-# offer, after build-rootfs.sh:
+# offer, after build-rootfs.sh for the same ARCH (default: this machine's):
 #
-#   - every Debian source package in build/manifest/sources.tsv (the .dsc and
-#     the files it names), at exactly the version the binaries were built
-#     from, from snapshot.debian.org's file store, each file checked against
-#     the SHA-1 snapshot.debian.org files it under and against the sha256 in
-#     its .dsc;
+#   - every Debian source package in build/ARCH/manifest/sources.tsv (the
+#     .dsc and the files it names), at exactly the version the binaries were
+#     built from, from snapshot.debian.org's file store, each file checked
+#     against the SHA-1 snapshot.debian.org files it under and against the
+#     sha256 in its .dsc;
 #   - the Node.js source tarball of NODE_VERSION, checked against
 #     NODE_SRC_SHA256.
 #
 # Downloads are kept in downloads/ (debian-src/ for the Debian files), so a
-# second build fetches nothing new. Writes build/manifest/source-files.tsv
+# second build (also of the other architecture, which shares most source
+# packages) fetches nothing new. Writes build/ARCH/manifest/source-files.tsv
 # (path under downloads/, sha256, what it is), which pack.sh packs.
 # The kernel tarball is fetched by build-kernel.sh.
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-[ $# -eq 0 ] || die "usage: $0"
+arch="${PEN_ARCH:-}"
+case "$#:${1:-}" in
+0:) ;;
+2:--arch) arch="$2" ;;
+*) die "usage: $0 [--arch arm64|amd64]" ;;
+esac
+arch_setup "$arch"
 load_versions
 need_pin NODE_VERSION NODE_SRC_SHA256
 manifest="$PEN_BUILD_DIR/manifest"

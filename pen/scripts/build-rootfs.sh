@@ -1,28 +1,36 @@
 #!/usr/bin/env bash
-# build-rootfs.sh --pen-hand FILE
+# build-rootfs.sh [--arch ARCH] --pen-hand FILE
 #
-# Builds the pen's root file system tree in build/rootfs (run as root: the
-# files must be owned by root in the image). The userland is Debian
+# Builds the pen's root file system tree for ARCH (arm64 or amd64) in
+# build/ARCH/rootfs. ARCH defaults to this machine's and must be this
+# machine's: the package scripts run in a plain chroot. Run as root: the
+# files must be owned by root in the image. The userland is Debian
 # (rootfs/debian.sh) plus Node.js from nodejs.org (rootfs/node.sh); this
 # script adds what every pen image has, then checks that the tools the kits
 # rely on run:
 #
 #   /sbin/pen-hand        the guest's init and exec service (from --pen-hand,
-#                         built for aarch64-unknown-linux-musl, static)
+#                         built for aarch64-unknown-linux-musl or
+#                         x86_64-unknown-linux-musl, static)
 #   /work                 default mount point for the project folder
 #   /etc/hostname         placeholder; pen-hand sets the pen's name at boot
 #   /etc/resolv.conf      empty: a pen has no DNS, the gate resolves on the host
 #   /etc/ldl-pen-release  image name and version
 #   /usr/share/licenses/ldl-pen-base/  licence texts and the package list
 #
-# Package lists and licences for the sources bundle go to build/manifest.
+# Package lists and licences for the sources bundle go to build/ARCH/manifest.
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+arch="${PEN_ARCH:-}"
 pen_hand=""
 while [ $# -gt 0 ]; do
 	case "$1" in
+	--arch)
+		arch="$2"
+		shift
+		;;
 	--pen-hand)
 		pen_hand="$2"
 		shift
@@ -31,19 +39,21 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-[ -n "$pen_hand" ] || die "usage: $0 --pen-hand FILE"
+[ -n "$pen_hand" ] || die "usage: $0 [--arch arm64|amd64] --pen-hand FILE"
 [ -f "$pen_hand" ] || die "no pen-hand binary at $pen_hand"
+arch_setup "$arch"
+need_native_arch
 # pen-hand is PID 1 in a guest with no dynamic loader guarantees: it must be a
-# static aarch64 executable.
+# static executable for the image's architecture.
 if command -v file >/dev/null; then
 	desc="$(file -b "$pen_hand")"
 	case "$desc" in
-	*ARM\ aarch64*) ;;
-	*) die "pen-hand is not an aarch64 executable: $desc" ;;
+	*"$ELF_MACHINE"*) ;;
+	*) die "pen-hand is not an $PEN_ARCH ($ELF_MACHINE) executable: $desc" ;;
 	esac
 	case "$desc" in
 	*static*) ;;
-	*) die "pen-hand must be statically linked (aarch64-unknown-linux-musl): $desc" ;;
+	*) die "pen-hand must be statically linked ($RUST_TARGET): $desc" ;;
 	esac
 fi
 
@@ -65,7 +75,7 @@ rm -rf "$manifest"
 mkdir -p "$root" "$manifest"
 chmod 0755 "$root"
 
-log "userland: debian $DEBIAN_SUITE, node $NODE_VERSION"
+log "userland ($PEN_ARCH): debian $DEBIAN_SUITE, node $NODE_VERSION"
 "$PEN_DIR/rootfs/debian.sh" "$root" "$manifest"
 "$PEN_DIR/rootfs/node.sh" "$root" "$manifest"
 
@@ -80,8 +90,8 @@ install -d -m 0755 -o 0 -g 0 "$root/run" "$root/tmp"
 chmod 1777 "$root/tmp"
 printf 'pen\n' >"$root/etc/hostname"
 printf '127.0.0.1\tlocalhost pen\n::1\tlocalhost pen\n' >"$root/etc/hosts"
-printf 'NAME="%s"\nVERSION="%s"\nDISTRO="debian"\nDEBIAN_SUITE="%s"\nDEBIAN_SNAPSHOT="%s"\nNODE_VERSION="%s"\n' \
-	"$IMAGE_NAME" "$IMAGE_VERSION" "$DEBIAN_SUITE" "$DEBIAN_SNAPSHOT" "$NODE_VERSION" >"$root/etc/ldl-pen-release"
+printf 'NAME="%s"\nVERSION="%s"\nARCH="%s"\nDISTRO="debian"\nDEBIAN_SUITE="%s"\nDEBIAN_SNAPSHOT="%s"\nNODE_VERSION="%s"\n' \
+	"$IMAGE_NAME" "$IMAGE_VERSION" "$PEN_ARCH" "$DEBIAN_SUITE" "$DEBIAN_SNAPSHOT" "$NODE_VERSION" >"$root/etc/ldl-pen-release"
 
 lic="$root/usr/share/licenses/$IMAGE_NAME"
 install -d -m 0755 "$lic"

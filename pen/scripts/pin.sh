@@ -11,12 +11,19 @@
 #           kernel.org checksum autosigner's key (WKD), the file's signature
 #           is checked too; otherwise the script says it wasn't.
 #   debian  the newest snapshot.debian.org timestamp of the Debian archive,
-#           after checking that DEBIAN_SUITE is there for arm64. The packages
+#           after checking that DEBIAN_SUITE is there for arm64 and amd64. The
+#           packages
 #           themselves are checked at build time against the archive's signed
 #           Release files.
-#   node    the newest release of the NODE_MAJOR line from nodejs.org (it
-#           must be an LTS release), with the sha256 of its linux-arm64
-#           tarball and of its source tarball from SHASUMS256.txt.
+#   node    the newest release of the NODE_MAJOR line from nodejs.org that
+#           has both Linux tarballs (it must be an LTS release), with the
+#           sha256 of its linux-arm64 tarball (NODE_SHA256_ARM64), its
+#           linux-x64 tarball (NODE_SHA256_AMD64) and its source tarball
+#           (NODE_SRC_SHA256) from SHASUMS256.txt.
+#
+# The kernel tarball, the Debian snapshot and Node's source tarball are the
+# same for both architectures; only Node's binary tarball has a pin per
+# architecture.
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -80,19 +87,21 @@ pin_debian() {
 	codename="$(sed -n 's/^Codename: //p' "$tmp/Release")"
 	version="$(sed -n 's/^Version: //p' "$tmp/Release")"
 	[ "$codename" = "$DEBIAN_SUITE" ] || die "snapshot $ts has no suite $DEBIAN_SUITE (Codename '$codename')"
-	grep -qE '^Architectures:.* arm64( |$)' "$tmp/Release" || die "snapshot $ts: $DEBIAN_SUITE has no arm64"
+	for a in "${PEN_ARCHES[@]}"; do
+		grep -qE "^Architectures:.* $a( |\$)" "$tmp/Release" || die "snapshot $ts: $DEBIAN_SUITE has no $a"
+	done
 	log "debian: $DEBIAN_SUITE $version at snapshot $ts"
 	add DEBIAN_SNAPSHOT "$ts"
 }
 
 pin_node() {
-	local nv lts newest sha src_sha
+	local nv lts newest sha_arm64 sha_amd64 src_sha
 	get https://nodejs.org/dist/index.json "$tmp/node-index.json"
 	# index.json lists releases newest first.
 	read -r nv lts < <(jq -r --arg p "v$NODE_MAJOR." \
-		'[.[] | select((.version | startswith($p)) and (.files | index("linux-arm64")))] | first
+		'[.[] | select((.version | startswith($p)) and (.files | index("linux-arm64")) and (.files | index("linux-x64")))] | first
 		 | "\(.version) \(.lts)"' "$tmp/node-index.json")
-	[[ "${nv:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no linux-arm64 release of Node $NODE_MAJOR on nodejs.org"
+	[[ "${nv:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no release of Node $NODE_MAJOR with linux-arm64 and linux-x64 tarballs on nodejs.org"
 	[ "$lts" != false ] || die "Node $nv is not an LTS release; NODE_MAJOR must name an LTS line"
 	newest="$(jq -r '[.[] | select(.lts != false)] | first | .version' "$tmp/node-index.json")"
 	newest="${newest#v}"
@@ -102,14 +111,16 @@ pin_node() {
 	fi
 	nv="${nv#v}"
 	get "https://nodejs.org/dist/v$nv/SHASUMS256.txt" "$tmp/SHASUMS256.txt"
-	sha="$(awk -v f="node-v$nv-linux-arm64.tar.xz" '$2 == f { print $1 }' "$tmp/SHASUMS256.txt")"
+	sha_arm64="$(awk -v f="node-v$nv-linux-arm64.tar.xz" '$2 == f { print $1 }' "$tmp/SHASUMS256.txt")"
+	sha_amd64="$(awk -v f="node-v$nv-linux-x64.tar.xz" '$2 == f { print $1 }' "$tmp/SHASUMS256.txt")"
 	src_sha="$(awk -v f="node-v$nv.tar.xz" '$2 == f { print $1 }' "$tmp/SHASUMS256.txt")"
-	[[ "$sha" =~ ^[0-9a-f]{64}$ && "$src_sha" =~ ^[0-9a-f]{64}$ ]] ||
-		die "no sha256 for the Node $nv tarballs in SHASUMS256.txt"
+	[[ "$sha_arm64" =~ ^[0-9a-f]{64}$ && "$sha_amd64" =~ ^[0-9a-f]{64}$ && "$src_sha" =~ ^[0-9a-f]{64}$ ]] ||
+		die "no sha256 for the Node $nv tarballs (linux-arm64, linux-x64, source) in SHASUMS256.txt"
 	warn "SHASUMS256.txt signature NOT checked (Node's release keys are not fetched); compare by hand if it matters"
 	log "node: $nv (LTS $lts)"
 	add NODE_VERSION "$nv"
-	add NODE_SHA256 "$sha"
+	add NODE_SHA256_ARM64 "$sha_arm64"
+	add NODE_SHA256_AMD64 "$sha_amd64"
 	add NODE_SRC_SHA256 "$src_sha"
 }
 
