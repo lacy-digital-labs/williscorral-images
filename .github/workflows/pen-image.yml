@@ -1,0 +1,228 @@
+# pen-image: builds ldl-pen-base, the Linux image that WillisCorral's agent
+# pens boot (pen/README.md), and publishes it for pen-image-v* tags.
+#
+# Runs only when asked (Actions > pen-image > Run workflow) or for a tag
+# pen-image-vX.Y.Z, never on ordinary pushes or pull requests (pr-checks.yml
+# runs the script checks for those).
+#
+# Run by hand, the result is a workflow artifact and NOTHING IS PUBLISHED.
+# Only pushing a tag pen-image-v<IMAGE_VERSION> publishes: the publish job then
+# creates a GitHub Release of this repository with the image files and all
+# their sources (the GPL source offer, pen/SOURCE-OFFER.md) in the same
+# release. While this repository is private, only its members can download
+# from that release; it must be public before the app can fetch the image.
+#
+# pen-hand (the image's /sbin/pen-hand) is built from the private
+# lacy-digital-labs/williscorral repository at the commit pinned in
+# pen/versions.env (WILLISCORRAL_REF), read with a read-only deploy key kept in
+# the repository secret WILLISCORRAL_DEPLOY_KEY (README.md, "Deploy key").
+#
+# Runner: GitHub's hosted arm64 Linux machine (ubuntu-24.04-arm), so the
+# kernel compiles natively and debootstrap and the Debian package scripts run
+# in a plain chroot.
+#
+# Actions used: actions/checkout, actions/upload-artifact and
+# actions/download-artifact (GitHub, MIT), and dtolnay/rust-toolchain pinned by
+# commit (MIT OR Apache-2.0). The release is made with the gh CLI that the
+# runner already has, so no third-party action touches it.
+#
+name: pen-image
+
+on:
+  workflow_dispatch:
+    inputs:
+      pin_latest:
+        description: 'Pin the newest kernel, Debian snapshot and Node.js LTS release first (pin.sh --write); the new versions.env is uploaded for review and commit'
+        type: boolean
+        default: false
+  push:
+    tags: ['pen-image-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pen-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ldl-pen-base (arm64)
+    runs-on: ubuntu-24.04-arm
+    # snapshot.debian.org can be slow; the Debian sources alone are several
+    # hundred MB.
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Deploy key and williscorral pin
+        # Fails first, before anything slow, when the setup is missing.
+        env:
+          DEPLOY_KEY: ${{ secrets.WILLISCORRAL_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The repository secret WILLISCORRAL_DEPLOY_KEY is not set. pen-hand is built from the private lacy-digital-labs/williscorral repository: make an SSH key pair, add its public key to williscorral as a read-only deploy key (Settings > Deploy keys), and add its private key to this repository as the Actions secret WILLISCORRAL_DEPLOY_KEY (Settings > Secrets and variables > Actions). See README.md, section Deploy key."
+            exit 1
+          fi
+          ref="$(sed -n 's/^WILLISCORRAL_REF="\(.*\)"$/\1/p' pen/versions.env)"
+          if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::WILLISCORRAL_REF in pen/versions.env must be a full 40-character williscorral commit hash (got '$ref')"
+            exit 1
+          fi
+          echo "WILLISCORRAL_REF=$ref" >>"$GITHUB_ENV"
+
+      - name: Tag matches versions.env
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(sed -n 's/^IMAGE_VERSION="\(.*\)"$/\1/p' pen/versions.env)"
+          if [ "$GITHUB_REF_NAME" != "pen-image-v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match IMAGE_VERSION=$version in pen/versions.env"
+            exit 1
+          fi
+
+      - name: Check out williscorral at WILLISCORRAL_REF (for pen-hand)
+        uses: actions/checkout@v4.2.2
+        with:
+          repository: lacy-digital-labs/williscorral
+          ref: ${{ env.WILLISCORRAL_REF }}
+          ssh-key: ${{ secrets.WILLISCORRAL_DEPLOY_KEY }}
+          path: williscorral
+          fetch-depth: 1
+          # Don't leave the key configured in williscorral/.git for later steps.
+          persist-credentials: false
+
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential flex bison bc libssl-dev libelf-dev \
+            e2fsprogs jq file xz-utils curl ca-certificates shellcheck \
+            debootstrap debian-archive-keyring
+
+      - name: Pin the newest kernel, Debian snapshot and Node.js release
+        if: github.event_name == 'workflow_dispatch' && inputs.pin_latest
+        run: |
+          pen/scripts/pin.sh --write
+          git diff -- pen/versions.env
+
+      - name: Upload the pins for review
+        if: github.event_name == 'workflow_dispatch' && inputs.pin_latest
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: versions.env
+          path: pen/versions.env
+          if-no-files-found: error
+
+      - name: Check the build scripts
+        run: |
+          cd pen
+          shellcheck -x scripts/*.sh scripts/lib.sh rootfs/*.sh
+          sudo scripts/test.sh
+
+      - name: Rust toolchain
+        # dtolnay/rust-toolchain pinned by commit (same pin as williscorral's ci.yml).
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: aarch64-unknown-linux-musl
+
+      - name: Build pen-hand (aarch64-unknown-linux-musl, static)
+        run: |
+          if [ ! -f williscorral/crates/pen-hand/Cargo.toml ]; then
+            echo "::error::crates/pen-hand is not in williscorral commit $WILLISCORRAL_REF; the image needs it as /sbin/pen-hand"
+            exit 1
+          fi
+          locked=()
+          if [ -f williscorral/crates/pen-hand/Cargo.lock ]; then locked=(--locked); fi
+          # From the crate's folder, so its .cargo/config.toml (rust-lld,
+          # static) applies.
+          (cd williscorral/crates/pen-hand && cargo build "${locked[@]}" --release \
+            --target aarch64-unknown-linux-musl --target-dir "$GITHUB_WORKSPACE/target-pen-hand")
+          echo "PEN_HAND=$PWD/target-pen-hand/aarch64-unknown-linux-musl/release/pen-hand" >>"$GITHUB_ENV"
+
+      - name: Build the image
+        env:
+          # For a tag: the release page the image is published on, which
+          # carries its sources; it goes into image.json. A hand-started run
+          # publishes nothing, so pack.sh's placeholder is used instead.
+          SOURCES_URL: ${{ startsWith(github.ref, 'refs/tags/pen-image-v') && format('https://github.com/{0}/releases/tag/{1}', github.repository, github.ref_name) || '' }}
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export PEN_BUILD_COMMIT="$GITHUB_SHA"
+          export PEN_HAND_COMMIT="$WILLISCORRAL_REF"
+          if [ -z "$SOURCES_URL" ]; then unset SOURCES_URL; fi
+          sudo --preserve-env=SOURCE_DATE_EPOCH,PEN_BUILD_COMMIT,PEN_HAND_COMMIT,SOURCES_URL \
+            pen/scripts/build.sh --pen-hand "$PEN_HAND" --out "$PWD/pen-image-out"
+          sudo chown -R "$(id -u):$(id -g)" pen-image-out
+          cat pen-image-out/image.json
+          cat pen-image-out/SHA256SUMS
+
+      - name: Upload the image
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ldl-pen-base-image
+          path: |
+            pen-image-out/kernel
+            pen-image-out/root.img
+            pen-image-out/image.json
+            pen-image-out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the sources
+        # The GPL source offer: the kernel tarball the Image was built from,
+        # every Debian source package the userland was built from (one tar),
+        # the Node.js source tarball, and the bundle with the kernel config,
+        # the package list with versions and licences, the build scripts and
+        # licence texts. Published in the same release as the image, every time.
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ldl-pen-base-sources
+          path: pen-image-out/sources/
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------
+  # PUBLISHING. Runs only for a pushed tag pen-image-v* (whose version the
+  # build job has already checked against pen/versions.env), never for a
+  # hand-started run: nothing is published unless someone pushes such a tag.
+  # It creates the GitHub Release <tag> in THIS repository with the image files
+  # and all the source files together, so the source offer always travels with
+  # the image. It is the only job that may write (contents: write, with the
+  # job's own github.token). The Debian sources tar is a few hundred MB, well
+  # under GitHub's 2 GB limit per release file.
+  publish:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pen-image-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          path: dist
+
+      - name: Create the release with image and sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#pen-image-v}"
+          shopt -s nullglob
+          image=(dist/ldl-pen-base-image/*)
+          sources=(dist/ldl-pen-base-sources/*)
+          # Never publish an image without its sources.
+          if [ "${#image[@]}" -ne 4 ] || [ "${#sources[@]}" -eq 0 ]; then
+            echo "::error::expected the 4 image files and the source files; got ${#image[@]} and ${#sources[@]}"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "ldl-pen-base $version" \
+            --notes "Agent pen base image ldl-pen-base $version for WillisCorral: kernel, root.img, image.json and SHA256SUMS. The complete corresponding source of the free software in the image is attached to this same release (SOURCE-OFFER.md is in ldl-pen-base-$version-sources.tar.gz). SHA256SUMS lists the source files under sources/." \
+            "${image[@]}" "${sources[@]}"

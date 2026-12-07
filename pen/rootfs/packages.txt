@@ -1,0 +1,14 @@
+# Debian packages added to the minbase userland, one per line. Keep this list
+# small: kits install their own tools at pen setup. Recommends are not
+# installed. No compiler toolchain, no init system, no ssh server, no getty, no
+# network configuration: pen-hand is the guest's init. Node.js is not here: it
+# comes from nodejs.org (rootfs/node.sh), because Debian's is too old.
+bash
+coreutils
+git
+curl
+ca-certificates
+openssh-client
+python3
+# Claude Code's kit uses the system ripgrep (USE_BUILTIN_RIPGREP=0).
+ripgrep
