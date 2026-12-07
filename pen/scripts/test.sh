@@ -347,7 +347,7 @@ else
 	else bad "arm64 and amd64 root.img are the same file"; fi
 	bundle="$(find "$tmp/o1/sources" -name '*-sources.tar.gz')"
 	if tar -xzOf "$bundle" --wildcards '*/manifest.json' |
-		jq -e '.pen_hand.built_from | endswith("crates/pen-hand at commit 0123456789abcdef0123456789abcdef01234567")' >/dev/null; then
+		jq -e '.pen_hand.built_from | endswith("pen-hand source at commit 0123456789abcdef0123456789abcdef01234567")' >/dev/null; then
 		ok "manifest.json names the williscorral commit pen-hand was built from"
 	else bad "manifest.json: pen_hand.built_from is missing or wrong"; fi
 	cp -a "$tmp/b1" "$tmp/b4"

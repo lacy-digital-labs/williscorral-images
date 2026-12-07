@@ -5,8 +5,8 @@
 # packing the arm64 one twice to compare the results, and turns them into the
 # release's file names). Neither needs the network or a particular
 # architecture, and neither builds or publishes an image (pen-image.yml does).
-# No secrets are used, so this is safe for pull requests from forks once the
-# repository is public.
+# No secrets are used, and the pull_request trigger gives a fork's pull request
+# none, so it is safe for pull requests from forks.
 #
 # Actions used: actions/checkout (GitHub, MIT), pinned like pen-image.yml.
 name: pr-checks

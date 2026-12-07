@@ -8,7 +8,7 @@
 #
 #   kernel.ARCH        the kernel (arm64: uncompressed Image; amd64: bzImage)
 #   root.ARCH.img      the root file system (raw ext4)
-#   image.ARCH.json    corral_pen::store::ImageInfo, "arch": ARCH; its sha256
+#   image.ARCH.json    the image description, "arch": ARCH; its sha256
 #                      keys stay "kernel" and "root.img", the names the app
 #                      stores the files under
 #   SHA256SUMS.ARCH    sha256 of those three, under those names

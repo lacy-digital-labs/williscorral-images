@@ -15,7 +15,7 @@ Each architecture's image is three files plus a manifest:
 |---|---|
 | `kernel` | Linux from a kernel.org longterm release, one tarball for both architectures. arm64: the uncompressed `Image` (`VZLinuxBootLoader` needs it uncompressed). amd64: the `bzImage`, which QEMU's `-kernel` takes. Built from `make allnoconfig` plus `kernel/common.config` and `kernel/<arch>.config`: virtio-pci block, console (hvc0), entropy, balloon, vsock and virtiofs, ext4, tmpfs, overlayfs, namespaces, cgroups, seccomp; everything built in, no modules, no network devices, no USB, sound or graphics. arm64 is described by a device tree; amd64 by ACPI (q35's PCIe ECAM window, interrupt controllers and power off), with KVM's paravirtual clock. |
 | `root.img` | Raw ext4 root file system: Debian 13 "trixie" for the architecture (`debootstrap --variant=minbase` from a pinned snapshot.debian.org timestamp, the same for both) with bash, coreutils, git, curl, ca-certificates, openssh-client, python3 and ripgrep (no Recommends), Node.js LTS with npm from nodejs.org in `/usr/local`, the `pen` user (uid/gid 1000, home `/home/pen`, bash), `/work` as the default project mount point, and `/sbin/pen-hand` as init. No init system, no getty, no ssh server, no network configuration, no DNS, no compiler; no documentation, manual pages or translations (copyright files stay). |
-| `image.json` | `corral_pen::store::ImageInfo`: name, version, arch (`arm64` or `amd64`), extra kernel command line (`rootfstype=ext4`), sha256 of `kernel` and `root.img` (under those two keys for both architectures), and where the sources are published. |
+| `image.json` | WillisCorral's image description: name, version, arch (`arm64` or `amd64`), extra kernel command line (`rootfstype=ext4`), sha256 of `kernel` and `root.img` (under those two keys for both architectures), and where the sources are published. |
 | `SHA256SUMS` | sha256 of every file of the build. |
 
 There is no initrd: the kernel mounts `/dev/vda` itself and starts
@@ -127,11 +127,9 @@ config check, boot-test). `NODE_MAJOR` is the Node.js LTS line (pin.sh refuses
 a line that isn't LTS and warns when a newer LTS line exists). Bump
 `IMAGE_VERSION` for every image you publish.
 
-`WILLISCORRAL_REF` is the commit of the private williscorral repository whose
-`crates/pen-hand` goes into the image as `/sbin/pen-hand`. pin.sh doesn't
-change it: set it by hand to a full commit hash (for example williscorral's
-newest main, `git -C williscorral rev-parse origin/main`) when the image
-should carry a newer pen-hand.
+`WILLISCORRAL_REF` is the source commit of the pen-hand that goes into the
+image as `/sbin/pen-hand`. pin.sh doesn't change it: set it by hand to a full
+commit hash when the image should carry a newer pen-hand.
 
 ## Building locally
 
@@ -139,25 +137,17 @@ Builds are native: build each architecture on a Linux machine of that
 architecture, Ubuntu 24.04 or similar. `build.sh` stops at once when `--arch`
 isn't the machine's own. For **arm64**: an arm64 cloud VM, a Raspberry Pi 5,
 or a Linux VM on the Mac in WillisCorral itself. For **amd64**: any x86-64
-Linux machine or VM. From the top of this repository, with a checkout of
-williscorral (at `WILLISCORRAL_REF`) beside it for pen-hand:
+Linux machine or VM. From the top of this repository, with a static musl
+build of pen-hand for that architecture at hand:
 
 ```sh
 sudo apt-get install build-essential flex bison bc libssl-dev libelf-dev \
     e2fsprogs jq file xz-utils curl debootstrap debian-archive-keyring
-# arm64:
-rustup target add aarch64-unknown-linux-musl
-(cd ../williscorral/crates/pen-hand &&
-    cargo build --release --target aarch64-unknown-linux-musl)
-sudo -E pen/scripts/build.sh --arch arm64 \
-    --pen-hand ../williscorral/crates/pen-hand/target/aarch64-unknown-linux-musl/release/pen-hand
+# arm64 (pen-hand built for aarch64-unknown-linux-musl):
+sudo -E pen/scripts/build.sh --arch arm64 --pen-hand /path/to/pen-hand
 ls pen/out/arm64    # kernel  root.img  image.json  SHA256SUMS  sources/
-# amd64:
-rustup target add x86_64-unknown-linux-musl
-(cd ../williscorral/crates/pen-hand &&
-    cargo build --release --target x86_64-unknown-linux-musl)
-sudo -E pen/scripts/build.sh --arch amd64 \
-    --pen-hand ../williscorral/crates/pen-hand/target/x86_64-unknown-linux-musl/release/pen-hand
+# amd64 (pen-hand built for x86_64-unknown-linux-musl):
+sudo -E pen/scripts/build.sh --arch amd64 --pen-hand /path/to/pen-hand
 ls pen/out/amd64
 ```
 
@@ -328,12 +318,10 @@ so with every published image, of either architecture, LDL must:
      `manifest.json` tying them together.
    Publish all of them with every image (`SOURCE-OFFER.md`).
 3. **Say so in the EULA.** WillisCorral's EULA, section 9, says what the pen
-   image includes and that its sources are published next to it (CORRAL-39).
-   That text is a draft for review and must be final before images ship.
+   image includes and that its sources are published next to it.
 
 `/sbin/pen-hand` is LDL's own proprietary program; it runs in the image as a
-separate program and is not part of the source offer. Its source stays in the
-private williscorral repository; the workflow builds it from the commit in
-`WILLISCORRAL_REF`. No GPL code is copied into the WillisCorral repository or
+separate program and is not part of the source offer. The workflow builds it
+from the commit in `WILLISCORRAL_REF`. No GPL code is copied into the WillisCorral repository or
 this one: these scripts download and build the GPL components for the
 separately published image.

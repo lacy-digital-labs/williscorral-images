@@ -9,7 +9,7 @@
 #   root.img      raw ext4, made with `mkfs.ext4 -d` (no root or loop device
 #                 needed for this step; reading the tree needs root because
 #                 some files in it are root-only)
-#   image.json    corral_pen::store::ImageInfo, with arch ARCH
+#   image.json    WillisCorral's image description, with arch ARCH
 #   SHA256SUMS    every file here, sources/ included
 #   sources/      $IMAGE_NAME-$IMAGE_VERSION-ARCH-sources.tar.gz (manifest,
 #                 kernel config, package list, build scripts, licences and
@@ -141,7 +141,7 @@ E2FSPROGS_FAKE_TIME="$sde" SOURCE_DATE_EPOCH="$sde" \
 normalize_inode_times "$out/root.img" "$sde"
 e2fsck -fn "$out/root.img" >/dev/null || die "e2fsck found problems in root.img"
 
-# --- image.json (corral_pen::store::ImageInfo) ----------------------------------
+# --- image.json (WillisCorral's image description) -----------------------
 # The runner's own command line is
 #   console=hvc0 root=/dev/vda rw init=/sbin/pen-hand quiet pen.config=pen-config
 # and this cmdline is appended to it.
@@ -243,7 +243,7 @@ jq -n --arg name "$IMAGE_NAME" --arg version "$IMAGE_VERSION" --arg arch "$PEN_A
 	  debian_sources: ($debsrc | if . == "" then null else {archive: ., contents: "sources.tsv lists each source package and version; source-files.tsv lists each file with its sha256. Unpack one with: dpkg-source -x NAME_VERSION.dsc"} end),
 	  packages: "packages.tsv",
 	  pen_hand: {path: "/sbin/pen-hand", sha256: $hand,
-	             built_from: ("lacy-digital-labs/williscorral, crates/pen-hand at commit " + $handcommit),
+	             built_from: ("Lacy Digital Labs pen-hand source at commit " + $handcommit),
 	             license: "Proprietary (Lacy Digital Labs); a separate program, not part of the GPL source offer"}}' \
 	>"$stage/manifest.json"
 
