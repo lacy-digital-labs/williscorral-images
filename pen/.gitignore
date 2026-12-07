@@ -1,0 +1,4 @@
+# Downloads and build output never go into git.
+/downloads/
+/build/
+/out/

@@ -1,0 +1,51 @@
+# pr-checks: checks the image build scripts on every pull request.
+#
+# shellcheck, then pen/scripts/test.sh as root (its pack test packs a dummy
+# root tree twice and compares the results). Neither needs the network or an
+# arm64 machine, and neither builds or publishes an image (pen-image.yml does).
+# No secrets are used, so this is safe for pull requests from forks once the
+# repository is public.
+#
+# Actions used: actions/checkout (GitHub, MIT), pinned like pen-image.yml.
+name: pr-checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: shellcheck and test.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Tools
+        # ubuntu-24.04 runners come with shellcheck, jq and e2fsprogs
+        # (mkfs.ext4, debugfs); stop with a clear message if one is gone
+        # rather than download anything.
+        run: |
+          PATH="$PATH:/usr/sbin:/sbin"
+          for tool in shellcheck jq mkfs.ext4 debugfs; do
+            command -v "$tool" >/dev/null || {
+              echo "::error::$tool is not on this runner image"
+              exit 1
+            }
+          done
+          shellcheck --version | head -2
+
+      - name: shellcheck
+        run: |
+          cd pen
+          shellcheck -x scripts/*.sh scripts/lib.sh rootfs/*.sh
+
+      - name: test.sh (as root)
+        run: sudo pen/scripts/test.sh
