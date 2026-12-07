@@ -9,13 +9,13 @@
 # Only pushing a tag pen-image-v<IMAGE_VERSION> publishes: the publish job then
 # creates a GitHub Release of this repository with the image files and all
 # their sources (the GPL source offer, pen/SOURCE-OFFER.md) in the same
-# release. While this repository is private, only its members can download
-# from that release; it must be public before the app can fetch the image.
+# release.
 #
-# pen-hand (the image's /sbin/pen-hand) is built from the private
-# lacy-digital-labs/williscorral repository at the commit pinned in
-# pen/versions.env (WILLISCORRAL_REF), read with a read-only deploy key kept in
-# the repository secret WILLISCORRAL_DEPLOY_KEY (README.md, "Deploy key").
+# pen-hand (the image's /sbin/pen-hand) is Lacy Digital Labs' own program,
+# built from its source at the commit pinned in pen/versions.env
+# (WILLISCORRAL_REF) with the read-only repository secret
+# WILLISCORRAL_DEPLOY_KEY. Neither trigger below can be started from a fork or
+# a pull request, so that secret never reaches code from outside.
 #
 # Runner: GitHub's hosted arm64 Linux machine (ubuntu-24.04-arm), so the
 # kernel compiles natively and debootstrap and the Debian package scripts run
@@ -64,7 +64,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.WILLISCORRAL_DEPLOY_KEY }}
         run: |
           if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::The repository secret WILLISCORRAL_DEPLOY_KEY is not set. pen-hand is built from the private lacy-digital-labs/williscorral repository: make an SSH key pair, add its public key to williscorral as a read-only deploy key (Settings > Deploy keys), and add its private key to this repository as the Actions secret WILLISCORRAL_DEPLOY_KEY (Settings > Secrets and variables > Actions). See README.md, section Deploy key."
+            echo "::error::The repository secret WILLISCORRAL_DEPLOY_KEY is not set, so pen-hand's source can't be checked out."
             exit 1
           fi
           ref="$(sed -n 's/^WILLISCORRAL_REF="\(.*\)"$/\1/p' pen/versions.env)"
