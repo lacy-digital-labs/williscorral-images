@@ -173,7 +173,7 @@ if (load_versions "$PEN_DIR/versions.env" && [[ "$WILLISCORRAL_REF" =~ ^[0-9a-f]
 else bad "WILLISCORRAL_REF in versions.env is not a full commit hash"; fi
 pkgs="$(read_packages | tr '\n' ' ')"
 missing=""
-for p in bash coreutils git curl ca-certificates openssh-client python3 ripgrep; do
+for p in bash coreutils git curl ca-certificates openssh-client python3 ripgrep libatomic1; do
 	read_packages | grep -qx "$p" || missing+=" $p"
 done
 if read_packages | grep -qxE 'nodejs|npm|libgcc|libstdc\+\+|busybox|systemd|openssh-server'; then

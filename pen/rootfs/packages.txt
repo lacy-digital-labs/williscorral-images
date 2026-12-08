@@ -12,3 +12,5 @@ openssh-client
 python3
 # Claude Code's kit uses the system ripgrep (USE_BUILTIN_RIPGREP=0).
 ripgrep
+# nodejs.org's Linux builds of Node link libatomic.so.1, which minbase leaves out.
+libatomic1
