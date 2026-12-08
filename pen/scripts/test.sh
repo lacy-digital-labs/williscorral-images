@@ -304,6 +304,14 @@ else
 	printf 'node source\n' >"$tmp/dl/node-v1.0.0.tar.xz"
 	printf 'kernel source\n' >"$tmp/dl/linux-6.0.0.tar.xz"
 	export PEN_DOWNLOADS="$tmp/dl"
+	# pack.sh checks the fake downloads against the pins, so give it pins of
+	# its own that match them: the real versions.env may be pinned already.
+	sed -e "s/^KERNEL_VERSION=.*/KERNEL_VERSION=\"6.0.0\"/" \
+		-e "s/^KERNEL_SHA256=.*/KERNEL_SHA256=\"$(sha256_of "$tmp/dl/linux-6.0.0.tar.xz")\"/" \
+		-e "s/^NODE_VERSION=.*/NODE_VERSION=\"1.0.0\"/" \
+		-e "s/^NODE_SRC_SHA256=.*/NODE_SRC_SHA256=\"$(sha256_of "$tmp/dl/node-v1.0.0.tar.xz")\"/" \
+		"$PEN_DIR/versions.env" >"$tmp/versions.env"
+	export PEN_VERSIONS="$tmp/versions.env"
 	fake_build "$tmp/b1" arm64 fwd
 	fake_build "$tmp/b2" arm64 rev
 	fake_build "$tmp/b3" amd64 fwd

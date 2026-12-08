@@ -21,8 +21,9 @@ die() {
 # plain KEY="value" with no expansion characters, so sourcing it cannot run
 # anything.
 # shellcheck disable=SC2120 # the file argument is optional
+# PEN_VERSIONS names another versions file (test.sh uses one of its own).
 load_versions() {
-	local file="${1:-$PEN_DIR/versions.env}" n=0 line
+	local file="${1:-${PEN_VERSIONS:-$PEN_DIR/versions.env}}" n=0 line
 	[ -f "$file" ] || die "missing $file"
 	while IFS= read -r line || [ -n "$line" ]; do
 		n=$((n + 1))
